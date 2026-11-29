@@ -11,7 +11,7 @@ authors:
     affiliation: "Novum Labs Pvt. Ltd."
     # orcid: "https://orcid.org/0000-0000-0000-0000"   # add the real ORCID iD
   - name: "Novum Labs Pvt. Ltd."
-repository-code: "https://github.com/NovumLabs/doubtgate"   # replace NovumLabs with your GitHub handle
+repository-code: "https://github.com/NovumLabs/doubtgate"
 abstract: >-
   DoubtGate is an open toolkit and benchmark for deciding when a retrieval-based
   question-answering system should answer, flag or refuse. It targets a small
