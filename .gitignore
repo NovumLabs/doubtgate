@@ -4,3 +4,10 @@ __pycache__/
 .DS_Store
 
 .pytest_cache/
+
+data/raw/
+data/clean/
+data/processed/
+*.egg-info/
+.venv/
+__pycache__/
