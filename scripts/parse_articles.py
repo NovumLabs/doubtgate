@@ -77,7 +77,14 @@ def clean_wikitext(text):
         body, block = stash[int(m.group(1))]
         return f"\n{body}\n" if block else f" {body} "
 
-    return _PH_RE.sub(_restore, cleaned)
+    restored = _PH_RE.sub(_restore, cleaned)
+    restored = re.sub(r"(?m)^[ \t]*Category:[^\n]*\n?", "", restored)
+    lines = restored.rstrip().split("\n")
+    tail = {"notes", "references", "further reading", "external links",
+            "see also", "bibliography", "sources"}
+    while lines and (not lines[-1].strip() or lines[-1].strip().lower() in tail):
+        lines.pop()
+    return "\n".join(lines) + "\n"
 
 
 def _clean_wikitext_core(text):
