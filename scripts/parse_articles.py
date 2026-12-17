@@ -1,61 +1,263 @@
-import os
+
+import csv
 import re
+from pathlib import Path
+
+import mwparserfromhell
+
+
+# Project directories
+ROOT = Path(__file__).resolve().parents[1]
+RAW_DIR = ROOT / "data" / "raw"
+CLEAN_DIR = ROOT / "data" / "clean"
+MANIFEST = ROOT / "data" / "corpus_manifest.csv"
+
+
+# Sections that are not part of the main explanatory article.
+NON_CONTENT_SECTIONS = {
+    "references",
+    "notes",
+    "further reading",
+    "external links",
+    "see also",
+    "bibliography",
+}
+
+
+def remove_non_content_sections(text):
+    """Remove designated Wikipedia sections while retaining other sections."""
+    lines = text.splitlines()
+    kept = []
+    skip_level = None
+
+    for line in lines:
+        heading = re.match(
+            r"^(={2,6})\s*(.*?)\s*\1\s*$",
+            line.strip()
+        )
+
+        if heading:
+            level = len(heading.group(1))
+            title = heading.group(2).strip().lower()
+
+            # Stop skipping when a heading of equal or higher level appears.
+            if skip_level is not None and level <= skip_level:
+                skip_level = None
+
+            if title in NON_CONTENT_SECTIONS:
+                skip_level = level
+                continue
+
+        if skip_level is None:
+            kept.append(line)
+
+    return "\n".join(kept)
 
 def clean_wikitext(text):
-    """Simple regex-based cleaner for Wikipedia wikitext to extract readable prose."""
-    # Remove comments
-    text = re.sub(r'<!--.*?-->', '', text, flags=re.DOTALL)
-    
-    # Remove ref tags and their contents
-    text = re.sub(r'<ref.*?>.*?</ref>', '', text, flags=re.DOTALL)
-    text = re.sub(r'<ref.*?/>', '', text)
-    
-    # Remove other HTML tags
-    text = re.sub(r'</?[a-zA-Z0-9]+.*?>', '', text)
-    
-    # Remove file/image links
-    text = re.sub(r'\[\[(?:File|Image):.*?\]\]', '', text, flags=re.IGNORECASE)
-    
-    # Simplify internal links [[Target|Label]] -> Label, or [[Target]] -> Target
-    text = re.sub(r'\[\[(?:[^|\]]*\|)?([^\]]+)\]\]', r'\1', text)
-    
-    # Remove basic templates / infoboxes
-    text = re.sub(r'\{\{([^{}]*)\}\}', '', text)
-    
-    # Remove external links
-    text = re.sub(r'\[https?://[^\s\]]+ ([^\]]+)\]', r'\1', text)
-    text = re.sub(r'\[https?://[^\s\]]+\]', '', text)
-    
-    # Clean up multiple newlines or spaces
-    text = re.sub(r'\n{3,}', '\n\n', text)
+    """Convert Wikipedia wikitext into readable text while preserving equations."""
+
+    code = mwparserfromhell.parse(text)
+
+    # Remove comments.
+    for comment in list(code.filter_comments()):
+        code.remove(comment)
+
+    # Preserve mathematical tags before converting the remaining wikitext.
+    for tag in list(code.filter_tags()):
+        tag_name = str(tag.tag).strip().lower()
+
+        if tag_name == "math":
+            math_content = str(tag.contents).strip()
+            if math_content:
+                code.replace(tag, f"\n{math_content}\n")
+            else:
+                code.remove(tag)
+
+        elif tag_name in {
+            "ref", "references", "gallery", "timeline",
+            "score", "syntaxhighlight", "source"
+        }:
+            code.remove(tag)
+
+    # Templates whose contents should be retained.
+    inline_templates = {
+        "math", "tmath", "mvar", "var", "nowrap",
+        "small", "sub", "sup", "overline", "frac", "sfrac"
+    }
+
+    preserve_templates = {
+        "math proof", "math proof2", "math proof3",
+        "notetag", "note tag"
+    }
+
+    # Process templates recursively, from innermost to outermost.
+    templates = list(code.filter_templates(recursive=True))
+
+    for template in reversed(templates):
+        name = str(template.name).strip().lower()
+
+        if name in inline_templates:
+            values = [
+                str(param.value).strip()
+                for param in template.params
+                if not param.showkey and str(param.value).strip()
+            ]
+            code.replace(template, " ".join(values))
+
+        elif name in preserve_templates:
+            values = []
+
+            for param in template.params:
+                value = str(param.value).strip()
+                if value:
+                    values.append(value)
+
+            code.replace(template, "\n".join(values))
+
+        elif name in {"equation box", "equationbox"}:
+            values = []
+
+            for param in template.params:
+                key = str(param.name).strip().lower()
+                if key in {"title", "equation"}:
+                    value = str(param.value).strip()
+                    if value:
+                        values.append(value)
+
+            code.replace(template, "\n".join(values))
+
+        else:
+            code.remove(template)
+
+    # Convert remaining wikitext markup to text.
+    text = code.strip_code(
+        normalize=True,
+        collapse=False,
+    )
+
+    # Remove residual image and category namespace markup.
+    text = re.sub(
+        r"\[\[(?:Category|File|Image):.*?\]\]",
+        "",
+        text,
+        flags=re.IGNORECASE | re.DOTALL,
+    )
+
+    # Remove residual URLs.
+    text = re.sub(r"https?://\S+", "", text)
+
+    # Remove common residual image parameters.
+    text = re.sub(
+        r"(?im)^\s*(?:thumb|thumbnail|frame|frameless)"
+        r"(?:\|[^|\n]*)+\|?",
+        "",
+        text,
+    )
+
+    text = re.sub(
+        r"(?im)^\s*\d+(?:x\d+)?px(?:\|[^|\n]*)+\|?",
+        "",
+        text,
+    )
+
+    # Normalize whitespace.
+    text = text.replace("\r\n", "\n").replace("\r", "\n")
+    text = re.sub(r"[ \t]+", " ", text)
+    text = re.sub(r"\n[ \t]+", "\n", text)
+    text = re.sub(r"\n{3,}", "\n\n", text)
+
+    # Remove non-content sections.
+    text = remove_non_content_sections(text)
+
     return text.strip()
 
+
 def main():
-    raw_dir = "data/raw"
-    clean_dir = "data/clean"
-    os.makedirs(clean_dir, exist_ok=True)
-    
-    if not os.path.exists(raw_dir):
-        print(f"[!] Raw directory not found at {raw_dir}. Run fetch_articles.py first.")
-        return
 
-    print("Starting data parsing and cleaning...")
-    for filename in os.listdir(raw_dir):
-        if filename.endswith(".txt"):
-            input_path = os.path.join(raw_dir, filename)
-            output_path = os.path.join(clean_dir, filename)
-            
-            with open(input_path, "r", encoding="utf-8") as f:
-                raw_content = f.read()
-            
-            cleaned_content = clean_wikitext(raw_content)
-            
-            with open(output_path, "w", encoding="utf-8") as f:
-                f.write(cleaned_content)
-                
-            print(f"[+] Cleaned and saved: {filename}")
+    if not MANIFEST.exists():
+        raise FileNotFoundError(
+            f"Manifest not found: {MANIFEST}"
+        )
 
-    print("\nStage 2 Data Parsing Complete!")
+    if not RAW_DIR.exists():
+        raise FileNotFoundError(
+            f"Raw directory not found: {RAW_DIR}"
+        )
+
+    CLEAN_DIR.mkdir(parents=True, exist_ok=True)
+
+    # Read article metadata from the manifest.
+    with MANIFEST.open(
+        "r",
+        encoding="utf-8-sig",
+        newline=""
+    ) as f:
+        rows = list(csv.DictReader(f))
+
+    required = {"title", "filename"}
+
+    if not rows or not required.issubset(rows[0]):
+        raise ValueError(
+            "Manifest must contain title and filename columns."
+        )
+
+    processed = 0
+    failures = []
+
+    print("Starting data parsing and cleaning...\n")
+
+    # Process articles in a deterministic order.
+    for row in sorted(rows, key=lambda r: r["filename"]):
+
+        filename = row["filename"]
+        title = row["title"]
+
+        input_path = RAW_DIR / filename
+        output_path = CLEAN_DIR / filename
+
+        if not input_path.is_file():
+            failures.append(
+                f"{title}: missing raw file {filename}"
+            )
+            continue
+
+        raw_content = input_path.read_text(
+            encoding="utf-8"
+        )
+
+        cleaned_content = clean_wikitext(raw_content)
+
+        if not cleaned_content:
+            failures.append(
+                f"{title}: cleaned text is empty"
+            )
+            continue
+
+        output_path.write_text(
+            cleaned_content,
+            encoding="utf-8"
+        )
+
+        processed += 1
+
+        print(
+            f"[OK] {title}: "
+            f"{len(cleaned_content):,} characters"
+        )
+
+    print(
+        f"\nStage 2 Parsing Complete: "
+        f"{processed}/{len(rows)} articles processed."
+    )
+
+    if failures:
+        print("\nErrors encountered:")
+
+        for failure in failures:
+            print(f"[ERROR] {failure}")
+
+        raise SystemExit(1)
+
 
 if __name__ == "__main__":
     main()
