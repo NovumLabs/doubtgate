@@ -53,7 +53,34 @@ def remove_non_content_sections(text):
 
     return "\n".join(kept)
 
+import re
+
+_MATH_RE = re.compile(r"<math([^>]*)>(.*?)</math\s*>", re.S | re.I)
+_PH_RE = re.compile(r"MATHPH(\d+)X")
+
+
 def clean_wikitext(text):
+    """Protect <math> blocks from the wikitext parser, clean, then restore them."""
+    stash = []
+
+    def _protect(m):
+        attrs, body = m.group(1), m.group(2).strip()
+        if not body:
+            return ""
+        stash.append((body, "block" in attrs.lower()))
+        return f"MATHPH{len(stash) - 1}X"
+
+    protected = _MATH_RE.sub(_protect, text)
+    cleaned = _clean_wikitext_core(protected)
+
+    def _restore(m):
+        body, block = stash[int(m.group(1))]
+        return f"\n{body}\n" if block else f" {body} "
+
+    return _PH_RE.sub(_restore, cleaned)
+
+
+def _clean_wikitext_core(text):
     """Convert Wikipedia wikitext into readable text while preserving equations."""
 
     code = mwparserfromhell.parse(text)
