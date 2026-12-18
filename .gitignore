@@ -11,3 +11,6 @@ data/processed/
 *.egg-info/
 .venv/
 __pycache__/
+
+data/clean_old_parser/
+data/processed/*.backup.json
